@@ -10,6 +10,9 @@ system and the CD drive with PC code. No DOSBox, no emulator.
 **You need your own copy of the game** (the CD image). This repository contains no game
 files — the installer takes everything from your disc image.
 
+**Supported versions:** the English CD and the French CD. The installer accepts both and
+the game detects which one is installed; the French CD plays in French.
+
 ![The 3D view at 4x internal resolution](docs/screenshots/street-4x.png)
 
 ## Features
@@ -40,7 +43,7 @@ files — the installer takes everything from your disc image.
 ## Install
 
 1. Run **`Quarantine PC Setup.exe`**.
-2. Point it at your Quarantine CD: a **Nero image (`.nrg`)**, a **`.cue` with its `.bin`**
+2. Point it at your Quarantine CD (English or French): a **Nero image (`.nrg`)**, a **`.cue` with its `.bin`**
    (with the audio tracks), an ISO, a CD drive or a folder copy of the disc.
    Images with the audio tracks give you the CD music; a plain ISO or folder installs the
    game without music.
@@ -96,7 +99,7 @@ in the file; most are also in the menu bar.
 ## Building
 
 Windows Python 3 with `capstone` and `Pillow`, MSYS2 MINGW64 (gcc, SDL2), a copy of the
-game CD in `gamedata/cd`:
+game CD in `gamedata/cd` (and the French CD's `SKIPIT.EXE` in `gamedata/cd_fr`):
 
 ```
 ./build.sh gen        # recompile + build quarantine.exe

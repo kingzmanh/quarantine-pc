@@ -22,6 +22,7 @@
 #include <stdlib.h>
 #include <SDL2/SDL.h>
 #include "rt.h"
+#include "qaddr.h"
 
 #define RET(n) (cpu.r[R_ESP] += 4 + (n))
 
@@ -29,7 +30,7 @@ u8 vga_planes[4][65536];
 int vga_rd_plane;
 u8 vga_wr_mask = 0x0f;
 u8 *vga_capture;
-u32 rt_hr_n = 1, rt_hr_k = 0, rt_hr_rowtab = 0x4a87e8u;   /* Quarantine: the floors' row table */
+u32 rt_hr_n = 1, rt_hr_k = 0, rt_hr_rowtab;   /* rowtab: the floors' row table, set per program (modex_reset) */
 
 static int mx_on;               /* the game is in its Mode X */
 static u32 mx_start = 0;        /* display start (plane byte offset) */
@@ -39,16 +40,16 @@ static int mx_split = -1;       /* first row of the split (dashboard), -1 = off 
 static u8 frame[320 * 200];
 
 /* the asm module's variables (data object) */
-#define V_PG_B      0x48a038    /* u16 plane offsets of the three pages */
-#define V_PG_A      0x48a03a
-#define V_PG_C      0x48a03c
-#define V_ADDR_A    0x48a040    /* u32 linear addresses of the pages (A = drawing) */
-#define V_ADDR_B    0x48a044
-#define V_ADDR_C    0x48a048
-#define V_ADDR_D    0x48a04c
-#define V_SPLITROW  0x48a050    /* u16 rows above the dashboard (150) */
-#define V_SPLITREM  0x48a052
-#define V_SPLITON   0x48a054    /* u8 split screen on */
+#define V_PG_B      QA(0x48a038u)    /* u16 plane offsets of the three pages */
+#define V_PG_A      QA(0x48a03au)
+#define V_PG_C      QA(0x48a03cu)
+#define V_ADDR_A    QA(0x48a040u)    /* u32 linear addresses of the pages (A = drawing) */
+#define V_ADDR_B    QA(0x48a044u)
+#define V_ADDR_C    QA(0x48a048u)
+#define V_ADDR_D    QA(0x48a04cu)
+#define V_SPLITROW  QA(0x48a050u)    /* u16 rows above the dashboard (150) */
+#define V_SPLITREM  QA(0x48a052u)
+#define V_SPLITON   QA(0x48a054u)    /* u8 split screen on */
 
 static inline int in_win(u32 a) { return a - 0xa0000u < 0x10000u; }
 
@@ -100,6 +101,7 @@ void modex_reset(void)
 {
     mx_on = 0; mx_start = 0; mx_stride = 80; mx_pan = 0; mx_split = -1;
     vga_rd_plane = 0; vga_wr_mask = 0x0f;
+    rt_hr_n = 1; rt_hr_k = 0; rt_hr_rowtab = QA(0x4a87e8u);
     memset(vga_planes, 0, sizeof vga_planes);
     extern const u8 *(*video_frame_hook)(void);
     video_frame_hook = mx_frame;
@@ -326,7 +328,7 @@ void N_cp_dash(void) { deinterleave(cpu.r[R_EAX] + 48000, 0xa0000, 4000); RET(0)
 /* 43481e: the frame buffer -> all three pages */
 void N_cp_all(void)
 {
-    u32 s = RD32(0x493370);
+    u32 s = RD32(QA(0x493370u));
     frame_cap(0);
     deinterleave(s, RD32(V_ADDR_A), 16000);
     deinterleave(s, RD32(V_ADDR_B), 16000);

@@ -2,5 +2,5 @@
 TITLE := Quarantine
 SHORT := quarantine
 EXE := quarantine.exe
-MODS := skipit:SKIPIT:skipit dukdos:DUKDOSNA:dukdos
+MODS := skipit:SKIPIT:skipit skipitfr:../CD_FR/SKIPIT:skipitfr dukdos:DUKDOSNA:dukdos
 ICON_SRC ?= $(CD)/TITLE.FLI

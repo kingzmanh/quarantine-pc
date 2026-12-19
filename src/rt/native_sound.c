@@ -13,26 +13,27 @@
 #include <stdlib.h>
 #include <SDL2/SDL.h>
 #include "rt.h"
+#include "qaddr.h"
 
 #define RET(n) (cpu.r[R_ESP] += 4 + (n))
 #define NVOICE 24
 #define OUT_RATE 44100
 
 /* game variables */
-#define G_SOUND_ON  0x4a9556    /* u16 */
-#define G_NOENGINE  0x4a9558    /* u16 ("noengine" argument) */
-#define G_SND_RATE  0x4a9280    /* per sound (12 bytes): rate, length, data */
-#define G_SND_LEN   0x4a9284
-#define G_SND_DATA  0x4a9288
-#define G_ENG_RATE  0x4a9484
-#define G_ENG_LEN   0x4a9488
-#define G_ENG_DATA  0x4a948c
-#define G_ENG_H     0x4a94d8
-#define G_SPEED     0x49381c    /* s16 */
-#define G_LOOPA_H   0x48c0e8    /* 20000 = not playing */
-#define G_LOOPB_H   0x48c0ec
-#define G_STR_STATE 0x4a95f0    /* 0 idle, 1 playing, 2 last buffer */
-#define G_STR_BUSY  0x4a95ec
+#define G_SOUND_ON  QA(0x4a9556u)    /* u16 */
+#define G_NOENGINE  QA(0x4a9558u)    /* u16 ("noengine" argument) */
+#define G_SND_RATE  QA(0x4a9280u)    /* per sound (12 bytes): rate, length, data */
+#define G_SND_LEN   QA(0x4a9284u)
+#define G_SND_DATA  QA(0x4a9288u)
+#define G_ENG_RATE  QA(0x4a9484u)
+#define G_ENG_LEN   QA(0x4a9488u)
+#define G_ENG_DATA  QA(0x4a948cu)
+#define G_ENG_H     QA(0x4a94d8u)
+#define G_SPEED     QA(0x49381cu)    /* s16 */
+#define G_LOOPA_H   QA(0x48c0e8u)    /* 20000 = not playing */
+#define G_LOOPB_H   QA(0x48c0ecu)
+#define G_STR_STATE QA(0x4a95f0u)    /* 0 idle, 1 playing, 2 last buffer */
+#define G_STR_BUSY  QA(0x4a95ecu)
 #define NOT_PLAYING 20000
 
 typedef struct {

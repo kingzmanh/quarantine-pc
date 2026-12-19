@@ -129,7 +129,7 @@ def configure(P):
     m.append('static const Module modules[] = {')
     for p in P['programs']:
         t = p['tag']
-        name = os.path.splitext(os.path.basename(p['exe']))[0].upper()
+        name = p.get('name') or os.path.splitext(os.path.basename(p['exe']))[0].upper()   # 'name': two builds of one program
         load = p.get('load') or 'cd\\' + p['exe']
         dosp = p.get('dospath') or 'C:\\' + os.path.basename(p['exe']).upper()
         m.append('    {"%s", %s_functab, &%s_nfuncs, %s_wraptab, "%s", "%s"},' % (

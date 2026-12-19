@@ -1,6 +1,6 @@
 # Game data and everything derived from the game's code stays out of the repo
 gamedata/
-game/
+/game/
 src/gen/
 re/*
 !re/*/
@@ -20,3 +20,4 @@ __pycache__/
 *_pc.ini
 tools/trace.txt
 release/
+.local/

@@ -11,6 +11,13 @@
       "dospath": "C:\\SKIPIT.EXE"
     },
     {
+      "tag": "skipitfr",
+      "name": "SKIPITFR",
+      "exe": "../cd_fr/SKIPIT.EXE",
+      "load": "cd\\SKIPIT.EXE",
+      "dospath": "C:\\SKIPIT.EXE"
+    },
+    {
       "tag": "dukdos",
       "exe": "DUKDOSNA.EXE",
       "load": "cd\\DUKDOSNA.EXE",

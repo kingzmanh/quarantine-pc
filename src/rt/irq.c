@@ -83,6 +83,21 @@ static const struct { SDL_Scancode s; u8 sc; char lo, hi; } keymap[] = {
     {SDL_SCANCODE_RCTRL, 0x1d, 0, 0}, {SDL_SCANCODE_RALT, 0x38, 0, 0},
 };
 
+/* give the game one key (SDL scancode of the DOS key it means) */
+static void kbd_game_key2(int s, int down, int shift)
+{
+    for (size_t i = 0; i < sizeof keymap / sizeof keymap[0]; i++)
+        if ((int)keymap[i].s == s) {
+            u8 sc = keymap[i].sc;
+            kbd_push_scancode(down ? sc : (u8)(sc | 0x80));
+            if (down) bios_key_put((u16)(sc << 8 | (u8)(shift ? keymap[i].hi : keymap[i].lo)));
+            rt_irq_pending = 1;
+            return;
+        }
+}
+
+void kbd_game_key(int s, int down) { kbd_game_key2(s, down, 0); }
+
 extern void mouse_motion(int dx, int dy);
 
 int mouse_buttons_reported(void) { return mouse_buttons; }
@@ -96,6 +111,7 @@ void input_pump(void)
     u64 now = SDL_GetTicks64();
     if (now == last) return;
     last = now;
+    { extern void keys_init(void), keys_test_tick(void); keys_init(); keys_test_tick(); }
     {   /* AO_CLICK=x,y,ms[;x,y,ms...]: scripted left clicks for test runs */
         static char script[256];
         static int init, idx;
@@ -119,6 +135,35 @@ void input_pump(void)
         if (p && *p && sscanf(p, "%d:%x:%d", &ms, &sc, &hold) == 3) {
             if (!down && now >= (u64)ms) { kbd_push_scancode((u8)sc); bios_key_put((u16)(sc << 8)); rt_irq_pending = 1; down = 1; rt_log("test: key %02x\n", sc); }
             else if (down && now >= (u64)(ms + hold)) { kbd_push_scancode((u8)(sc | 0x80)); rt_irq_pending = 1; down = 0; idx++; }
+        }
+    }
+    {   /* AO_SDLKEYS=ms:sdl_scancode:hold[;...]: scripted PC key presses that go
+           through the whole window-key path (key bindings included); AO_MENU=
+           ms:id[;...]: scripted menu commands (test runs) */
+        static char ks[512], ms_[256];
+        static int init, ki, kdown, mi;
+        if (!init) {
+            const char *e = getenv(ENV("SDLKEYS")); if (e) snprintf(ks, sizeof ks, "%s", e);
+            e = getenv(ENV("MENU")); if (e) snprintf(ms_, sizeof ms_, "%s", e);
+            init = 1;
+        }
+        const char *p = ks;
+        for (int k = 0; k < ki && p; k++) { p = strchr(p, ';'); if (p) p++; }
+        int t, sc, hold;
+        if (p && *p && sscanf(p, "%d:%d:%d", &t, &sc, &hold) == 3) {
+            SDL_Event e; memset(&e, 0, sizeof e);
+            int padb = sc >= 1000;   /* 1000 + n: controller button n */
+            e.key.keysym.scancode = (SDL_Scancode)sc;
+            if (padb) e.cbutton.button = (u8)(sc - 1000);
+            if (!kdown && now >= (u64)t) { e.type = padb ? SDL_CONTROLLERBUTTONDOWN : SDL_KEYDOWN; if (padb) e.cbutton.state = SDL_PRESSED; else e.key.state = SDL_PRESSED; SDL_PushEvent(&e); kdown = 1; rt_log("test: pc key %d\n", sc); }
+            else if (kdown && now >= (u64)(t + hold)) { e.type = padb ? SDL_CONTROLLERBUTTONUP : SDL_KEYUP; SDL_PushEvent(&e); kdown = 0; ki++; }
+        }
+        p = ms_;
+        for (int k = 0; k < mi && p; k++) { p = strchr(p, ';'); if (p) p++; }
+        int id;
+        if (p && *p && sscanf(p, "%d:%d", &t, &id) == 2 && now >= (u64)t) {
+            extern void video_menu_command(int id);
+            rt_log("test: menu %d\n", id); video_menu_command(id); mi++;
         }
     }
     {   /* while the game reads relative mouse motion (aiming on the bike, in the
@@ -151,18 +196,14 @@ void input_pump(void)
                 video_set_fullscreen(!opt_fullscreen);
                 break;
             }
-            for (size_t i = 0; i < sizeof keymap / sizeof keymap[0]; i++)
-                if (keymap[i].s == ev.key.keysym.scancode) {
-                    u8 sc = keymap[i].sc;
-                    if (ev.key.repeat && ev.type == SDL_KEYUP) break;
-                    kbd_push_scancode(ev.type == SDL_KEYDOWN ? sc : (u8)(sc | 0x80));
-                    if (ev.type == SDL_KEYDOWN) {
-                        int sh = (ev.key.keysym.mod & KMOD_SHIFT) != 0;
-                        bios_key_put((u16)(sc << 8 | (u8)(sh ? keymap[i].hi : keymap[i].lo)));
-                    }
-                    rt_irq_pending = 1;
-                    break;
-                }
+            {   /* key bindings (keys.c): a bound PC key is given to the game
+                   as its control's key */
+                extern int keys_translate(int sc, int down), keys_translate_held(int sc);
+                if (ev.type == SDL_KEYUP && ev.key.repeat) break;
+                int t = ev.key.repeat ? keys_translate_held(ev.key.keysym.scancode)
+                                      : keys_translate(ev.key.keysym.scancode, ev.type == SDL_KEYDOWN);
+                kbd_game_key2(t, ev.type == SDL_KEYDOWN, (ev.key.keysym.mod & KMOD_SHIFT) != 0);
+            }
             break;
         }
         case SDL_MOUSEMOTION: {
@@ -173,6 +214,12 @@ void input_pump(void)
             if (video_w && mouse_x >= video_w) mouse_x = video_w - 1;
             if (video_h && mouse_y >= video_h) mouse_y = video_h - 1;
             mouse_motion(ev.motion.xrel, ev.motion.yrel);
+            break;
+        }
+        case SDL_CONTROLLERDEVICEADDED: case SDL_CONTROLLERDEVICEREMOVED:
+        case SDL_CONTROLLERBUTTONDOWN: case SDL_CONTROLLERBUTTONUP: case SDL_CONTROLLERAXISMOTION: {
+            extern void keys_pad_event(const SDL_Event *ev);
+            keys_pad_event(&ev);
             break;
         }
         case SDL_SYSWMEVENT:

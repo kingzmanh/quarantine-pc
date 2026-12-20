@@ -20,7 +20,7 @@ SDL_LIBS   := $(shell sdl2-config --static-libs | sed 's/-lSDL2main//;s/-mwindow
 
 CFLAGS_GEN := -std=gnu11 -O2 -g0 -fwrapv -fno-strict-aliasing -w -Isrc/rt
 CFLAGS_RT  := -DSDL_MAIN_HANDLED -std=gnu11 -O2 -g -Wall -Wno-unused-function -fwrapv -fno-strict-aliasing -Isrc/rt $(SDL_CFLAGS)
-LIBS       := -static $(SDL_LIBS) -ld3d9 -lwinmm -lgdi32 -lm
+LIBS       := -static $(SDL_LIBS) -ld3d9 -lwinmm -lgdi32 -lcomctl32 -lm
 
 GEN_SRCS := $(wildcard src/gen/*/*.c)
 RT_SRCS  := $(wildcard src/rt/*.c) $(wildcard src/game/*.c)

@@ -145,3 +145,13 @@ void settings_put_int(const char *section, const char *key, int v)
     snprintf(s, sizeof s, "%d", v);
     WritePrivateProfileStringA(section, key, s, ini_path);
 }
+
+void settings_get_str(const char *section, const char *key, const char *def, char *out, int n)
+{
+    GetPrivateProfileStringA(section, key, def, out, (DWORD)n, ini_path);
+}
+
+void settings_put_str(const char *section, const char *key, const char *v)
+{
+    WritePrivateProfileStringA(section, key, v, ini_path);
+}

@@ -74,13 +74,17 @@ Once answered right it is not asked again (`CopyCheckPassed` in `quarantine_pc.i
 | M | map |
 | P | pause |
 
-The menu bar (in a window, Alt+Enter) has the video options; Help → Controls lists these.
+These are the original keys. **Options → Key bindings** (menu bar, in a window: Alt+Enter)
+changes them: every control can be put on two keys and two controller inputs. Controllers
+(Xbox, PlayStation, Switch and others, through SDL2) work out of the box: R2/RT accelerate,
+L2/LT brake, left stick or D-pad turn, right stick looks around. Help → Controls lists the
+current bindings.
 
 ## Settings (`quarantine_pc.ini`)
 
 `RenderScale` (1, 2, 4), `Filter`, `Sharpen`, `FXAA`, `Aspect`, `Widescreen`,
 `FrameLimit`, `Intro`, `MusicVolume`, `SoundVolume`, `CopyCheckPassed` — all with comments
-in the file; most are also in the menu bar.
+in the file; most are also in the menu bar. Key bindings are in `[keys]` and `[controller]`.
 
 ## How it works
 

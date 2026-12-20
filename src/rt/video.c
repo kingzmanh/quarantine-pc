@@ -738,6 +738,8 @@ static const int g_caps[] = {0, 15, 20, 25, 30, 35, 60};
 extern int opt_fps_cap;
 extern int opt_mouse_sens, opt_mouse_invert;
 
+void *video_hwnd(void) { return hwnd; }
+
 int video_has_focus(void) { return win && (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS); }
 
 static void update_checks(void)
@@ -827,7 +829,7 @@ static HMENU build_menu(void)
     AppendMenuW(help, MF_STRING, ID_ABOUT, L"&About...");
     AppendMenuW(bar, MF_POPUP, (UINT_PTR)video, L"&Video");
     AppendMenuW(bar, MF_POPUP, (UINT_PTR)view, L"Vie&w");
-    AppendMenuW(bar, MF_POPUP, (UINT_PTR)input, L"&Input");
+    AppendMenuW(bar, MF_POPUP, (UINT_PTR)input, L"&Options");
     AppendMenuW(bar, MF_POPUP, (UINT_PTR)help, L"&Help");
     return bar;
 }

@@ -65,25 +65,7 @@ void game_program_start(const char *name)
 #endif
 }
 
-const char *game_controls_text(void)
-{
-    return "Quarantine - controls (as on DOS, from the reference card)\n\n"
-           "Up / Down\taccelerate / brake\n"
-           "Left / Right\tturn\n"
-           "Z\tboost hover coils (jump)\n"
-           "N\tturbo speed boost\n"
-           "Space\tfire forward guns (uzi in side view)\n"
-           "Ctrl\tfire special weapon\n"
-           "Alt\tcycle special weapons\n"
-           "Enter\thorn\n"
-           "T\tnext target (multiple-target missions)\n"
-           "E\teject passenger / package, cancel fare\n"
-           "F1 / F2 / F3\tlook left / forward / right\n"
-           "M\tmap\n"
-           "P\tpause      F10  curse words\n\n"
-           "PC: Alt+Enter switches fullscreen; in a window the menu bar has the video options.\n"
-           "Esc skips the intro video.  Copy protection: the answer is in the manual's table.";
-}
+/* game_controls_text and the Input menu hooks: keys.c (key bindings) */
 
 const char *game_about_text(void)
 {
@@ -96,6 +78,3 @@ const char *game_about_text(void)
 }
 
 /* game items in the Input menu (ids from 2000) */
-void game_menu_build(void *input_menu) { (void)input_menu; }
-void game_menu_update(void *menu) { (void)menu; }
-int game_menu_command(int id) { (void)id; return 0; }

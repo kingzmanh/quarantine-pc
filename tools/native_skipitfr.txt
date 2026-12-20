@@ -60,3 +60,10 @@
 43fd24 N_vcopy_half wrap
 44e788 N_protection wrap      # copy protection: asked until passed once (CopyCheckPassed)
 44acd4 N_floorpoly wrap   # floor/ceiling polygons: 16-bit vertex overflow at N x (hires.c)
+443044 N_wall wrap        # walls: 16-bit vertex overflow at N x (hires.c)
+4434f8 N_wall_half wrap   # the same, low detail
+442bec N_wall_plain wrap  # the same, one texture (building fronts)
+443bd0 N_obj_a wrap        # scaled objects (fences, building fronts): 16-bit size overflow at N x (hires.c)
+443b0c N_obj_b wrap        # the same, with holes
+4377e8 N_proj_xy wrap      # projection: 16-bit screen x/y wrap at N x (hires.c)
+43785c N_proj_y wrap       # the same, y only

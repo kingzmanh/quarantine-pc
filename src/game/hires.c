@@ -31,6 +31,8 @@
 #define DATA_HI   QA(0x4ac748u)
 #define HR_ROWTAB 0x20000000u   /* guest scratch: floor row table for N */
 #define HR_GUEST  0x20100000u   /* guest scratch: the pass's "3D buffer" */
+#define HR_RTAB   0x20300000u   /* guest scratch: the walls' 0x20000/h table for N x heights */
+#define HR_RTAB_N 0x20000
 #define G_BUF     QA(0x493370u)     /* -> the game's 3D buffer */
 extern int rt_irq_hold;
 
@@ -111,6 +113,16 @@ static s32 fp_true(s16 hr, s16 lo, int n)
     return hr + k * 65536;
 }
 
+/* The N x screen coordinate behind a 16-bit word: wrapped (fp_true) or held
+   at +-32767 by the N x projection (N_proj).  0 if hr does not belong to lo. */
+static int hr_coord(s16 hr, s16 lo, int n, s32 *out)
+{
+    s32 want = (s32)lo * n, t = fp_true(hr, lo, n), tol = 4 * n + 8;
+    if (abs(t - want) <= tol) { *out = t; return 1; }
+    if ((hr >= 32767 && want > 32767 - tol) || (hr <= -32767 && want < -32767 + tol)) { *out = want; return 1; }
+    return 0;
+}
+
 void N_floorpoly(void)
 {
     void (*orig)(void) = rt_wrap_orig("N_floorpoly", NULL);
@@ -123,15 +135,19 @@ void N_floorpoly(void)
         }
         fp_n++;
     } else if (fp_mode == 2 && fp_i < fp_n && n > 0 && n <= FP_V && fp_rec[fp_i].n == n) {
-        int k = (int)rt_hr_n, big = 0;
+        int k = (int)rt_hr_n, big = 0, same = 1;
         FPV a[FP_V * 2 + 8], b[FP_V * 2 + 8];
         for (int i = 0; i < n; i++) {
-            a[i].x = fp_true((s16)RD16(QA(0x4a86f8u) + i * 4), fp_rec[fp_i].x[i], k);
-            a[i].y = fp_true((s16)RD16(QA(0x4a86fau) + i * 4), fp_rec[fp_i].y[i], k);
+            /* the N x vertex must sit within a few pixels of N x the 1x one,
+               else this is not the polygon recorded (passes out of step) */
+            s32 tx, ty;
+            if (!hr_coord((s16)RD16(QA(0x4a86f8u) + i * 4), fp_rec[fp_i].x[i], k, &tx) ||
+                !hr_coord((s16)RD16(QA(0x4a86fau) + i * 4), fp_rec[fp_i].y[i], k, &ty)) same = 0;
+            a[i].x = tx; a[i].y = ty;
             a[i].d = (s32)RD32(QA(0x4a8680u) + i * 4);
             if (a[i].x < -FP_LIM || a[i].x > FP_LIM || a[i].y < -FP_LIM || a[i].y > FP_LIM) big = 1;
         }
-        if (big) {
+        if (big && same) {
             int m = fp_clip(a, n, b, 0, FP_LIM, 1);
             m = fp_clip(b, m, a, 0, -FP_LIM, 0);
             m = fp_clip(a, m, b, 1, FP_LIM, 1);
@@ -150,6 +166,165 @@ void N_floorpoly(void)
     orig();
 }
 
+/* The walls' texture step per column height, 0x20000 / h (43b970 fills it
+   for h < 1200 only; at N x close walls are taller and read past it). */
+static void build_rtab(void)
+{
+    static int done;
+    if (done) return;
+    done = 1;
+    for (u32 h = 0; h < HR_RTAB_N; h++) WR16(HR_RTAB + h * 2, h < 3 ? 0xffffu : (u16)(0x20000u / h));
+}
+
+/* Walls (43c514, low detail 43c9c8, single-texture 43c0bc, wrapped).  Same 16-bit vertices as the
+   floors: top edge = vertices 0..n-1 (ebx = n), bottom edge n..2n-1, light
+   at the ends in 4a8680 / 4a8684.  A wall right beside the camera has a
+   vertex far off-screen; at N x it wraps and the wall is not drawn (sky
+   shows through).  The game's pass records the walls; in the N x pass a
+   wall whose vertices wrapped is drawn here instead, the same steps as the
+   game's routine with the true coordinates. */
+#define WL_MAX 2048
+#define WL_V   32
+static int wl_n, wl_i;
+static struct { int n; s16 x[WL_V], y[WL_V]; } wl_rec[WL_MAX];
+
+static void wall_native(const s32 *X, const s32 *Y, int n, int plain)
+{
+    /* plain (43c0bc): one texture (eax) and one holes flag (2nd argument);
+       else (43c514): eax = a texture per tile, 2nd argument = holes flags */
+    u32 table = cpu.r[R_EAX], sp = cpu.r[R_ESP];
+    s32 texh = (s32)cpu.r[R_ECX];
+    s32 esi = (s32)RD32(sp + 4) - 1;
+    u32 flags = RD32(sp + 8);
+    int holes = plain && flags != 0;
+    s32 w = X[n - 1] - X[0];
+    if (w <= 0) return;
+    s32 d0 = (s32)RD32(QA(0x4a8680u)), d1 = (s32)RD32(QA(0x4a8684u));
+    if (d0 > 0xfff) d0 = 0xfff; else if (d0 < 0) d0 = 0;
+    if (d1 > 0xfff) d1 = 0xfff; else if (d1 < 0) d1 = 0;
+    WR32(QA(0x4a8680u), (u32)d0); WR32(QA(0x4a8684u), (u32)d1);
+    s32 light = d0, lstep = (d1 - d0) / w;
+    int shift = texh < 0x3c ? 2 : texh < 0x78 ? 1 : 0;
+    s64 top = ((s64)Y[0] << 10) + 0x200, tstep = (((s64)Y[n - 1] - Y[0]) << 10) / w;
+    s64 bot = ((s64)Y[n] << 10) + 0x200, bstep = (((s64)Y[2 * n - 1] - Y[n]) << 10) / w;
+    int ymin = (s16)RD16(QA(0x488cbeu)), ymax = (s16)RD16(QA(0x488cc0u));
+    int seg = 0, texi = 0;
+    s32 cnt = 0, frac = 0, cstep = 0, cfrac = 0;
+    u32 tex = 0;
+    s32 x = X[0];
+    for (s32 i = 0; i < w; i++, x++) {
+        if (--cnt <= 0) {           /* next texture tile */
+            while (cnt <= 0 && seg <= n - 2) {
+                if (!plain) holes = RD8(flags++) != 0;
+                cnt = X[seg + 1] - X[seg];
+                seg++;
+                if (plain) break;       /* 43c0bc loads one tile at a time */
+            }
+            tex = plain ? table : RD32(table + (u32)texi * 4);
+            texi++;
+            if (cnt > 0) { cstep = (esi / cnt) * texh; cfrac = ((esi % cnt) << 10) / cnt; }
+        }
+        if (x >= hr_w) break;
+        if (x >= 0) {
+            int y0 = (int)(top >> 10), b4 = (int)(bot >> 10) + 1;
+            if (ymax > y0 && ymin < b4 && b4 > y0) {
+                u32 shade = RD32(QA(0x4929c0u) + (u32)(light >> 6) * 4) & ~0xffu;
+                s32 h = b4 - y0;
+                u32 dv = (h < 3 ? 0xffffu : h < 0x20000 ? (u16)(0x20000u / (u32)h) : 0u) >> shift, v = 0;
+                if (ymax < b4) b4 = ymax;
+                if (ymin > y0) { v = (u32)(ymin - y0) * dv; y0 = ymin; }
+                for (int y = y0; y < b4; y++) {
+                    u8 t = RD8(tex + (v >> 10));
+                    if (!holes || t) hr_pix[y * hr_w + x] = RD8(shade | t);
+                    v += dv;
+                }
+            }
+        }
+        light += lstep; top += tstep; bot += bstep;
+        frac += cfrac;
+        if (frac < 0x400) tex += (u32)cstep;
+        else { tex += (u32)(cstep + texh); frac &= 0x3ff; }
+    }
+}
+
+static void wall(const char *name, int plain)
+{
+    void (*orig)(void) = rt_wrap_orig(name, NULL);
+    int n = (int)cpu.r[R_EBX];
+    int ok = n >= 2 && 2 * n <= WL_V;
+    if (fp_mode == 1 && wl_n < WL_MAX) {
+        wl_rec[wl_n].n = ok ? n : -1;
+        for (int i = 0; ok && i < 2 * n; i++) {
+            wl_rec[wl_n].x[i] = (s16)RD16(QA(0x4a86f8u) + i * 4);
+            wl_rec[wl_n].y[i] = (s16)RD16(QA(0x4a86fau) + i * 4);
+        }
+        wl_n++;
+    } else if (fp_mode == 2 && ok && hr_pix) {
+        /* the passes do not draw the walls in quite the same order: take the
+           recorded wall these vertices belong to (top edge x, the end y of
+           the top and bottom edges - the other words are not read) */
+        int k = (int)rt_hr_n;
+        s16 hx[WL_V], hy[WL_V];
+        for (int i = 0; i < 2 * n; i++) { hx[i] = (s16)RD16(QA(0x4a86f8u) + i * 4); hy[i] = (s16)RD16(QA(0x4a86fau) + i * 4); }
+        for (int t = 0; t < wl_n; t++) {
+            int r = (wl_i + t) % wl_n;
+            if (wl_rec[r].n != n) continue;
+            s32 X[WL_V], Y[WL_V];
+            int wrapped = 0, same = 1;
+            for (int i = 0; i < 2 * n && same; i++) {
+                if (i == 0 || i == n - 1 || i == n || i == 2 * n - 1) {    /* the only y words read */
+                    if (!hr_coord(hy[i], wl_rec[r].y[i], k, &Y[i])) same = 0;
+                    else if (Y[i] != hy[i]) wrapped = 1;
+                } else Y[i] = hy[i];
+                if (i < n) {
+                    if (!hr_coord(hx[i], wl_rec[r].x[i], k, &X[i])) same = 0;
+                    else if (X[i] != hx[i]) wrapped = 1;
+                }
+            }
+            if (!same) continue;
+            wl_rec[r].n = -1;           /* used */
+            wl_i = r + 1;
+            if (wrapped) { wall_native(X, Y, n, plain); RET(plain ? 8 : 12); return; }
+            goto drawn;
+        }
+    }
+drawn:
+    orig();
+}
+void N_wall(void) { wall("N_wall", 0); }
+void N_wall_half(void) { wall("N_wall_half", 0); }
+void N_wall_plain(void) { wall("N_wall_plain", 1); }
+
+/* Projection (430dc8: x and y, 430e3c: y only; wrapped): x = X << (8+k) / z
+   + 160 n, y = h << (8+k) / z + 100 n into 16-bit words.  A point right
+   beside the camera lands far off-screen; at N x it no longer fits and
+   wrapped to the other side - a wall then looked back-facing and was
+   dropped (sky through near walls).  The N x pass keeps it at +-32767; the
+   wall and floor code above takes the real value from the game's pass. */
+static s16 clamp16(s32 v) { return (s16)(v > 32767 ? 32767 : v < -32767 ? -32767 : v); }
+static void proj(const char *name, int xy)
+{
+    if (rt_hr_n <= 1) { rt_wrap_orig(name, NULL)(); return; }
+    u32 src = cpu.r[R_EAX], dst = cpu.r[R_EBX], cam = RD32(cpu.r[R_ESP] + 4);
+    int sh = 8 + (int)rt_hr_k, n = (int)rt_hr_n;
+    s32 h = (s32)((u32)((s32)(s16)cpu.r[R_EDX] - (s32)RD32(cam + 8)) << sh);
+    u32 c = cpu.r[R_ECX];
+    for (;;) {
+        u32 a = c;
+        c--;
+        if ((s16)a <= 0) break;
+        s32 z = (s16)RD16(src + 2);
+        if (z < 12) z = 12;
+        if (xy) WR16(dst, (u16)clamp16((s32)((u32)(s32)(s16)RD16(src) << sh) / z + 160 * n));
+        WR16(dst + 2, (u16)clamp16(h / z + 100 * n));
+        src += 4; dst += 4;
+    }
+    cpu.r[R_EAX] = c + 1; cpu.r[R_ECX] = c;
+    RET(4);
+}
+void N_proj_xy(void) { proj("N_proj_xy", 1); }
+void N_proj_y(void) { proj("N_proj_y", 0); }
+
 /* 440e0c (wrapped): the 3D frame */
 void N_render3d(void)
 {
@@ -161,7 +336,7 @@ void N_render3d(void)
     memcpy(pre, cpu.r, sizeof pre);
     u32 ret = RD32(cpu.r[R_ESP]);
     memcpy(snap0, MEM + DATA_LO, DATA_HI - DATA_LO);
-    fp_mode = 1; fp_n = 0;
+    fp_mode = 1; fp_n = 0; wl_n = 0;
     orig();                                         /* the game's own pass */
     fp_mode = 0;
     u32 post[8];
@@ -176,16 +351,17 @@ void N_render3d(void)
     memcpy(MEM + DATA_LO, snap0, DATA_HI - DATA_LO);  /* as before the game's pass */
     memcpy(cpu.r, pre, sizeof pre);
     WR32(cpu.r[R_ESP], ret);
-    rt_hr_n = (u32)n; rt_hr_k = n == 4 ? 2 : 1; rt_hr_rowtab = HR_ROWTAB;
+    rt_hr_n = (u32)n; rt_hr_k = n == 4 ? 2 : 1; rt_hr_rowtab = HR_ROWTAB; rt_hr_rtab = HR_RTAB;
     build_rowtab(n);
+    build_rtab();
     scale_window(n);
     WR32(G_BUF, HR_GUEST);
     rt_irq_hold++;
-    fp_mode = 2; fp_i = 0;
+    fp_mode = 2; fp_i = 0; wl_i = 0;
     orig();                                         /* the N x pass */
     fp_mode = 0;
     rt_irq_hold--;
-    rt_hr_n = 1; rt_hr_k = 0; rt_hr_rowtab = QA(0x4a87e8u);
+    rt_hr_n = 1; rt_hr_k = 0; rt_hr_rowtab = QA(0x4a87e8u); rt_hr_rtab = QA(0x49d500u);
     memcpy(MEM + DATA_LO, snap1, DATA_HI - DATA_LO);  /* back to after the game's pass */
     memcpy(cpu.r, post, sizeof post);
     hr_frame = ++frame_no;
@@ -315,7 +491,9 @@ int hires3d_frame(const u8 **pix, const u8 **mask, int *w, int *h)
     int split;
     if (want_scale() <= 1 || !hr_pix || hr_n != want_scale()) return 0;
     if (!modex_display(&start, &split)) return 0;
-    if (cap_frame != hr_frame || start != (cap_page & 0xffff)) return 0;
+    if (cap_frame != hr_frame || start != (cap_page & 0xffff)) {
+        return 0;
+    }
     int rows = split >= 0 ? split : 200;
     int n = hr_n;
     memset(hr_mask, 0, (size_t)hr_w * hr_h);
@@ -371,3 +549,43 @@ int hires3d_frame(const u8 **pix, const u8 **mask, int *w, int *h)
     }
     return 1;
 }
+
+
+/* Scaled objects (43d0a0 -> [4932c0], with holes 43cfdc -> [4932e4],
+   wrapped): fences, building fronts, posts.  Their screen size is
+   scale * texture size >> 8, kept in a 16-bit word; right beside the camera
+   it passes 32767 at N x, wraps negative and the object is not drawn (or
+   only partly).  In the N x pass such an object is set up here with 32-bit
+   sizes and handed to the same column routine. */
+static void obj(const char *name, u32 drawer)
+{
+    if (fp_mode == 2) {
+        u32 sp = cpu.r[R_ESP];
+        s32 y = (s32)RD32(sp + 4), scale = (s32)RD32(sp + 8), row = (s32)RD32(sp + 12);
+        u32 base = cpu.r[R_EAX], e = base + 1 + cpu.r[R_EBX] * 4;
+        s32 da = RD8(e + 1), db = RD8(e);
+        s32 wa = (s32)((u32)scale * (u32)da) >> 8, wb = (s32)((u32)scale * (u32)db) >> 8;
+        if (wa > 32767 || wb > 32767 || wa < -32768 || wb < -32768) {
+            u32 shade = (s8)RD8(QA(0x493954u)) < 0 ? RD32(QA(0x493ae0u))
+                      : RD32(QA(0x4929a0u) + (u32)((s32)RD32(QA(0x493951u)) >> 24) * 4);
+            WR32(QA(0x493b20u), shade + ((u32)row << 8));
+            u32 tex = base + RD16(e + 2);
+            s32 x = (s32)cpu.r[R_ECX] - (wa >> 1);
+            y -= wb >> 1;
+            u32 keep[3] = {cpu.r[R_ESI], cpu.r[R_EDI], cpu.r[R_EBP]};
+            cpu.r[R_ESP] -= 16;
+            WR32(cpu.r[R_ESP], (u32)x); WR32(cpu.r[R_ESP] + 4, (u32)y);
+            WR32(cpu.r[R_ESP] + 8, (u32)wa); WR32(cpu.r[R_ESP] + 12, (u32)wb);
+            cpu.r[R_ESP] -= 4;
+            WR32(cpu.r[R_ESP], 0);                  /* return address (the callee pops it and its 4 arguments) */
+            cpu.r[R_EAX] = tex; cpu.r[R_EBX] = (u32)db; cpu.r[R_ECX] = (u32)da;
+            rt_call(RD32(drawer), 0);
+            cpu.r[R_ESI] = keep[0]; cpu.r[R_EDI] = keep[1]; cpu.r[R_EBP] = keep[2];
+            RET(12);
+            return;
+        }
+    }
+    rt_wrap_orig(name, NULL)();
+}
+void N_obj_a(void) { obj("N_obj_a", QA(0x4932c0u)); }
+void N_obj_b(void) { obj("N_obj_b", QA(0x4932e4u)); }

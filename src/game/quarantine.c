@@ -100,10 +100,18 @@ static void hr_col(int holes)
     if (off >= 4 * 16000u || !hr_pix) return;
     int x = (int)(off % 16000) * 4 + (int)(off / 16000);
     if (x >= hr_w) return;
+    /* low detail (W key, 43d274 puts the half-detail drawers in): columns
+       come only at even x and the copy to the screen doubles them - do the
+       same here, or every other column stays see-through */
+    int two = RD32(QA(0x4932dcu)) == QA(0x4361a6u) && !(x & 1) && x + 1 < hr_w;
     u32 b = v >> 10;
     for (int y = y0; y < y1 && y < hr_h; y++) {
         u8 t = RD8(tex + b);
-        if (y >= 0 && (!holes || t)) hr_pix[y * hr_w + x] = RD8(shade | t);
+        if (y >= 0 && (!holes || t)) {
+            u8 *p = hr_pix + y * hr_w + x;
+            p[0] = RD8(shade | t);
+            if (two) p[1] = p[0];
+        }
         v += dv;
         b = v >> 10;
     }

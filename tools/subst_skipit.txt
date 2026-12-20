@@ -30,6 +30,12 @@
 43ccd4 140    0x140u * rt_hr_n
 43ccde 140    0x140u * rt_hr_n
 
+# walls: texture step per column height, 0x20000 / h (43b970 fills h < 1200;
+# N x walls are taller - the N x pass reads a longer table, hires.c)
+43c416 49d500 rt_hr_rtab
+43c8d7 49d500 rt_hr_rtab
+43ce66 49d500 rt_hr_rtab
+
 # sprite / object sizes (size = w * (k << 10) / z, (h << 7) / z)
 442774 a      0xau + rt_hr_k
 42dadb 7      7u + rt_hr_k

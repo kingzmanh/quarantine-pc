@@ -19,5 +19,8 @@
 4432ed 140 0x140u * rt_hr_n
 443804 140 0x140u * rt_hr_n
 44380e 140 0x140u * rt_hr_n
+442f46 48d960 rt_hr_rtab
+443407 48d960 rt_hr_rtab
+443996 48d960 rt_hr_rtab
 4492c4 a 0xau + rt_hr_k
 43460b 7 7u + rt_hr_k

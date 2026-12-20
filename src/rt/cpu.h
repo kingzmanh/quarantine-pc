@@ -82,7 +82,7 @@ static inline void VWR8(u32 a, u32 v)
 /* resolution of a game's high-resolution 3D pass (1 / 0 outside it): the
    recompiler turns listed constants into expressions of these
    (tools/subst_<mod>.txt) */
-extern u32 rt_hr_n, rt_hr_k, rt_hr_rowtab;
+extern u32 rt_hr_n, rt_hr_k, rt_hr_rowtab, rt_hr_rtab;
 static inline u32 VRD16(u32 a) { return VRD8(a) | (VRD8(a + 1) << 8); }
 static inline u32 VRD32(u32 a) { return VRD16(a) | (VRD16(a + 2) << 16); }
 static inline void VWR16(u32 a, u32 v) { VWR8(a, v); VWR8(a + 1, v >> 8); }

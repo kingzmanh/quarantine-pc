@@ -30,7 +30,7 @@ u8 vga_planes[4][65536];
 int vga_rd_plane;
 u8 vga_wr_mask = 0x0f;
 u8 *vga_capture;
-u32 rt_hr_n = 1, rt_hr_k = 0, rt_hr_rowtab;   /* rowtab: the floors' row table, set per program (modex_reset) */
+u32 rt_hr_n = 1, rt_hr_k = 0, rt_hr_rowtab, rt_hr_rtab;   /* rowtab: the floors' row table, rtab: the walls' 0x20000/h table; set per program (modex_reset) */
 
 static int mx_on;               /* the game is in its Mode X */
 static u32 mx_start = 0;        /* display start (plane byte offset) */
@@ -101,7 +101,7 @@ void modex_reset(void)
 {
     mx_on = 0; mx_start = 0; mx_stride = 80; mx_pan = 0; mx_split = -1;
     vga_rd_plane = 0; vga_wr_mask = 0x0f;
-    rt_hr_n = 1; rt_hr_k = 0; rt_hr_rowtab = QA(0x4a87e8u);
+    rt_hr_n = 1; rt_hr_k = 0; rt_hr_rowtab = QA(0x4a87e8u); rt_hr_rtab = QA(0x49d500u);
     memset(vga_planes, 0, sizeof vga_planes);
     extern const u8 *(*video_frame_hook)(void);
     video_frame_hook = mx_frame;

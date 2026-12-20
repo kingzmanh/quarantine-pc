@@ -22,6 +22,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include "rt.h"
+#include <math.h>
 #include "qaddr.h"
 
 #define RET(n) (cpu.r[R_ESP] += 4 + (n))
@@ -69,6 +70,86 @@ static void build_rowtab(int n)
     }
 }
 
+/* Floor/ceiling polygons (444184 wrapped).  Their screen vertices are 16-bit
+   (x word 4a86f8 + 4i, y word 4a86fa + 4i, depth 4a8680 + 4i).  A vertex
+   close to the camera projects far off-screen; at N x its coordinate no
+   longer fits in 16 bits and wraps, the polygon folds and most of it is not
+   drawn (black floor).  The game's own pass records every polygon; in the
+   N x pass the true coordinates are recovered from it (the wrapped value
+   plus the multiple of 65536 nearest to N x the 1x value) and the polygon
+   is clipped to +-FP_LIM before the game draws it. */
+#define FP_MAX   1024           /* polygons per frame */
+#define FP_V     16             /* vertices per polygon */
+#define FP_LIM   16000
+static int fp_mode, fp_n, fp_i;    /* 1 recording (1x pass), 2 fixing (N x pass) */
+static struct { int n; s16 x[FP_V], y[FP_V]; } fp_rec[FP_MAX];
+
+typedef struct { double x, y, d; } FPV;
+
+static int fp_clip(FPV *in, int n, FPV *out, int axis, double lim, int keep_less)
+{
+    int m = 0;
+    for (int i = 0; i < n; i++) {
+        FPV a = in[i], b = in[(i + 1) % n];
+        double va = axis ? a.y : a.x, vb = axis ? b.y : b.x;
+        int ia = keep_less ? va <= lim : va >= lim, ib = keep_less ? vb <= lim : vb >= lim;
+        if (ia) out[m++] = a;
+        if (ia != ib) {
+            double t = (lim - va) / (vb - va);
+            out[m].x = a.x + (b.x - a.x) * t; out[m].y = a.y + (b.y - a.y) * t; out[m].d = a.d + (b.d - a.d) * t;
+            if (axis) out[m].y = lim; else out[m].x = lim;
+            m++;
+        }
+    }
+    return m;
+}
+
+static s32 fp_true(s16 hr, s16 lo, int n)
+{
+    s32 want = (s32)lo * n;
+    s32 k = (s32)((want - hr + (want >= hr ? 32768 : -32768)) / 65536);
+    return hr + k * 65536;
+}
+
+void N_floorpoly(void)
+{
+    void (*orig)(void) = rt_wrap_orig("N_floorpoly", NULL);
+    int n = (int)cpu.r[R_EBX];
+    if (fp_mode == 1 && fp_n < FP_MAX) {
+        fp_rec[fp_n].n = n;
+        for (int i = 0; i < n && i < FP_V; i++) {
+            fp_rec[fp_n].x[i] = (s16)RD16(QA(0x4a86f8u) + i * 4);
+            fp_rec[fp_n].y[i] = (s16)RD16(QA(0x4a86fau) + i * 4);
+        }
+        fp_n++;
+    } else if (fp_mode == 2 && fp_i < fp_n && n > 0 && n <= FP_V && fp_rec[fp_i].n == n) {
+        int k = (int)rt_hr_n, big = 0;
+        FPV a[FP_V * 2 + 8], b[FP_V * 2 + 8];
+        for (int i = 0; i < n; i++) {
+            a[i].x = fp_true((s16)RD16(QA(0x4a86f8u) + i * 4), fp_rec[fp_i].x[i], k);
+            a[i].y = fp_true((s16)RD16(QA(0x4a86fau) + i * 4), fp_rec[fp_i].y[i], k);
+            a[i].d = (s32)RD32(QA(0x4a8680u) + i * 4);
+            if (a[i].x < -FP_LIM || a[i].x > FP_LIM || a[i].y < -FP_LIM || a[i].y > FP_LIM) big = 1;
+        }
+        if (big) {
+            int m = fp_clip(a, n, b, 0, FP_LIM, 1);
+            m = fp_clip(b, m, a, 0, -FP_LIM, 0);
+            m = fp_clip(a, m, b, 1, FP_LIM, 1);
+            m = fp_clip(b, m, a, 1, -FP_LIM, 0);
+            if (m > 30) m = 30;     /* 4a8680 holds 30 depths */
+            for (int i = 0; i < m; i++) {
+                WR16(QA(0x4a86f8u) + i * 4, (u16)(s16)lround(a[i].x));
+                WR16(QA(0x4a86fau) + i * 4, (u16)(s16)lround(a[i].y));
+                WR32(QA(0x4a8680u) + i * 4, (u32)(s32)lround(a[i].d));
+            }
+            cpu.r[R_EBX] = (u32)m;
+            if (m < 3) { fp_i++; RET(0); return; }   /* nothing left on screen */
+        }
+    }
+    if (fp_mode == 2) fp_i++;
+    orig();
+}
+
 /* 440e0c (wrapped): the 3D frame */
 void N_render3d(void)
 {
@@ -80,7 +161,9 @@ void N_render3d(void)
     memcpy(pre, cpu.r, sizeof pre);
     u32 ret = RD32(cpu.r[R_ESP]);
     memcpy(snap0, MEM + DATA_LO, DATA_HI - DATA_LO);
+    fp_mode = 1; fp_n = 0;
     orig();                                         /* the game's own pass */
+    fp_mode = 0;
     u32 post[8];
     memcpy(post, cpu.r, sizeof post);
     memcpy(snap1, MEM + DATA_LO, DATA_HI - DATA_LO);
@@ -98,7 +181,9 @@ void N_render3d(void)
     scale_window(n);
     WR32(G_BUF, HR_GUEST);
     rt_irq_hold++;
+    fp_mode = 2; fp_i = 0;
     orig();                                         /* the N x pass */
+    fp_mode = 0;
     rt_irq_hold--;
     rt_hr_n = 1; rt_hr_k = 0; rt_hr_rowtab = QA(0x4a87e8u);
     memcpy(MEM + DATA_LO, snap1, DATA_HI - DATA_LO);  /* back to after the game's pass */

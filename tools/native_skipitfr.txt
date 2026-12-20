@@ -59,3 +59,4 @@
 43fc20 N_vcopy_full wrap
 43fd24 N_vcopy_half wrap
 44e788 N_protection wrap      # copy protection: asked until passed once (CopyCheckPassed)
+44acd4 N_floorpoly wrap   # floor/ceiling polygons: 16-bit vertex overflow at N x (hires.c)

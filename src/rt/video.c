@@ -721,7 +721,7 @@ void video_set_pal(int idx, int r, int g, int b)
 
 /* ---------------- menu bar (like the Xbox ports) ---------------- */
 enum {
-    ID_SCALE = 1000,                        /* +1..+6 */
+    ID_SCALE = 1000,                        /* +1..+8 */
     ID_ASPECT = 1100,                       /* +0..2 */
     ID_FILTER = 1200,                       /* +0..3 */
     ID_FXAA = 1300, ID_SHARP = 1310,        /* +0..3 */
@@ -745,7 +745,7 @@ int video_has_focus(void) { return win && (SDL_GetWindowFlags(win) & SDL_WINDOW_
 static void update_checks(void)
 {
     if (!g_menu) return;
-    CheckMenuRadioItem(g_menu, ID_SCALE + 1, ID_SCALE + 6, ID_SCALE + opt_scale, MF_BYCOMMAND);
+    CheckMenuRadioItem(g_menu, ID_SCALE + 1, ID_SCALE + 8, ID_SCALE + opt_scale, MF_BYCOMMAND);
     CheckMenuRadioItem(g_menu, ID_ASPECT, ID_ASPECT + 2, ID_ASPECT + opt_aspect, MF_BYCOMMAND);
     CheckMenuRadioItem(g_menu, ID_FILTER, ID_FILTER + 4, ID_FILTER + opt_filter, MF_BYCOMMAND);
     CheckMenuRadioItem(g_menu, ID_SHARP, ID_SHARP + 3, ID_SHARP + opt_sharpen, MF_BYCOMMAND);
@@ -765,8 +765,8 @@ static HMENU build_menu(void)
     HMENU bar = CreateMenu(), video = CreatePopupMenu(), res = CreatePopupMenu(), asp = CreatePopupMenu(),
           filt = CreatePopupMenu(), sharp = CreatePopupMenu(), view = CreatePopupMenu(), winm = CreatePopupMenu(),
           help = CreatePopupMenu(), input = CreatePopupMenu(), sens = CreatePopupMenu(), wide = CreatePopupMenu();
-    static const wchar_t *cls[7] = {L"", L"  Native", L"  480p-class", L"  720p-class", L"  1080p-class", L"  1440p-class", L"  4K-class"};
-    for (int s = 1; s <= 6; s++) {
+    static const wchar_t *cls[9] = {L"", L"  Native", L"  480p-class", L"  720p-class", L"  1080p-class", L"  1440p-class", L"  4K-class", L"", L"  1440p / 4K-class"};
+    for (int s = 1; s <= 8; s++) {
         if (!scale_offered(s)) continue;
         wchar_t t[96];
         swprintf(t, 96, L"%dx  (%dx%d)%ls", s, 320 * s, 200 * s, cls[s]);
@@ -859,7 +859,7 @@ static void set_client_size(int w, int h)
 void video_menu_command(int id)
 {
     extern void settings_save_video(void);
-    if (id > ID_SCALE && id <= ID_SCALE + 6) opt_scale = id - ID_SCALE;   /* hires3d_* read it */
+    if (id > ID_SCALE && id <= ID_SCALE + 8) opt_scale = id - ID_SCALE;   /* hires3d_* read it */
     else if (id >= ID_ASPECT && id <= ID_ASPECT + 2) opt_aspect = id - ID_ASPECT;
     else if (id >= ID_FILTER && id <= ID_FILTER + 4) opt_filter = id - ID_FILTER;
     else if (id >= ID_SHARP && id <= ID_SHARP + 3) opt_sharpen = id - ID_SHARP;
@@ -974,7 +974,18 @@ static void widescreen_rows(const u8 *src, u64 now)
    visible 320x200 picture */
 const u8 *(*video_frame_hook)(void);
 
+static void video_present_(int force);
+extern u64 hr_prof[];
 void video_present(int force)
+{
+    LARGE_INTEGER a, b;
+    QueryPerformanceCounter(&a);
+    video_present_(force);
+    QueryPerformanceCounter(&b);
+    hr_prof[4] += (u64)(b.QuadPart - a.QuadPart);   /* PF_PRESENT (hires.c) */
+}
+
+static void video_present_(int force)
 {
     u64 now = SDL_GetTicks64();
     if (!force && now - last_present < 15) return;

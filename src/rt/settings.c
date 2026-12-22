@@ -37,7 +37,7 @@ static const char default_ini[] =
     "FXAA=0\r\n"
     "; Aspect: 0 4:3 like the original monitors, 1 stretch to the screen, 2 whole multiples (square pixels)\r\n"
     "Aspect=0\r\n"
-    "; RenderScale: the 3D view is drawn at this multiple of 320x200 (Quarantine: 1, 2 or 4)\r\n"
+    "; RenderScale: the 3D view is drawn at this multiple of 320x200 (Quarantine: 1, 2, 4 or 8)\r\n"
     "RenderScale=4\r\n"
     "; Widescreen: 0 off, 1 zoom to the picture (removes black bars, never cuts or stretches),\r\n"
     ";             2 fill the screen (cuts some of the top and bottom, follows the action)\r\n"
@@ -79,7 +79,7 @@ void settings_load(const char *exe_dir)
     opt_fxaa = ini_int("video", "FXAA", 0, 0, 1);
     opt_aspect = ini_int("video", "Aspect", 0, 0, 2);
     opt_vsync = ini_int("video", "VSync", 1, 0, 1);
-    opt_scale = ini_int("video", "RenderScale", 4, 1, 6);
+    opt_scale = ini_int("video", "RenderScale", 4, 1, 8);
     opt_showfps = ini_int("video", "ShowFPS", 0, 0, 1);
     opt_fps_cap = ini_int("video", "FrameLimit", 30, 0, 200);
     opt_widescreen = ini_int("video", "Widescreen", 1, 0, 2);

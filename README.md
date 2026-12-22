@@ -17,7 +17,7 @@ the game detects which one is installed; the French CD plays in French.
 
 ## Features
 
-- **Real 2x / 4x internal resolution** for the 3D view (up to 1280×800) — the game's own
+- **Real 2x / 4x / 8x internal resolution** for the 3D view (up to 2560×1600) — the game's own
   renderer draws walls, floors, sky, cars and pedestrians at the higher resolution; the
   hand-drawn dashboard keeps its original pixels.
 - Upscale filters for everything else: **xBR** (default), bicubic, sharp bilinear,
@@ -82,7 +82,7 @@ current bindings.
 
 ## Settings (`quarantine_pc.ini`)
 
-`RenderScale` (1, 2, 4), `Filter`, `Sharpen`, `FXAA`, `Aspect`, `Widescreen`,
+`RenderScale` (1, 2, 4, 8), `Filter`, `Sharpen`, `FXAA`, `Aspect`, `Widescreen`,
 `FrameLimit`, `Intro`, `MusicVolume`, `SoundVolume`, `CopyCheckPassed` — all with comments
 in the file; most are also in the menu bar. Key bindings are in `[keys]` and `[controller]`.
 
@@ -94,7 +94,7 @@ in the file; most are also in the menu bar. Key bindings are in `[keys]` and `[c
 - VGA Mode X (planes, page flips, split-screen dashboard) is handled natively
   (`src/rt/native_modex.c`); the game's self-modifying texture span drawers are native
   (`src/game/quarantine.c`).
-- The 2x/4x view: the game's frame renderer runs a second time with its projection, floor
+- The 2x/4x/8x view: the game's frame renderer runs a second time with its projection, floor
   maths, clipping and sprite sizes scaled (`tools/subst_skipit.txt`), drawing into a
   high-resolution layer shown through the dashboard window (`src/game/hires.c`).
 - Sound: the game's own sound module is replaced at its entry points

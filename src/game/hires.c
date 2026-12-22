@@ -1,4 +1,4 @@
-/* Quarantine's 3D view at 2x / 4x resolution (Video > Internal Resolution).
+/* Quarantine's 3D view at 2x / 4x / 8x resolution (Video > Internal Resolution).
  *
  * The game draws its 3D view in software at 320x200 (wall columns, floor
  * spans, scaled sprites, a sky panorama) into a planar buffer that it then
@@ -36,6 +36,13 @@
 #define G_BUF     QA(0x493370u)     /* -> the game's 3D buffer */
 extern int rt_irq_hold;
 
+/* QU_PROF=1: where a frame's time goes, logged every 2 s (testing) */
+enum { PF_PASS1, PF_PASSN, PF_DRAW, PF_COMPOSE, PF_PRESENT, PF_WAIT, PF_N };
+extern u64 hr_prof[PF_N];
+int hr_prof_on;                  /* QU_PROF: time the pixel drawing too */
+static inline u64 pf_now(void) { LARGE_INTEGER t; QueryPerformanceCounter(&t); return (u64)t.QuadPart; }
+u64 hr_prof[PF_N];
+
 u8 *hr_pix;                     /* N x picture of the 3D buffer (palette indices) */
 int hr_w, hr_h, hr_n = 1;
 static u8 *snap0, *snap1;
@@ -47,10 +54,10 @@ static u8 *hr_mask;
 static int want_scale(void)
 {
     extern int opt_scale;
-    return opt_scale >= 4 ? 4 : opt_scale >= 2 ? 2 : 1;
+    return opt_scale >= 8 ? 8 : opt_scale >= 4 ? 4 : opt_scale >= 2 ? 2 : 1;
 }
 
-int hires3d_scales(void) { return (1 << 1) | (1 << 2) | (1 << 4); }   /* menu: 1x 2x 4x */
+int hires3d_scales(void) { return (1 << 1) | (1 << 2) | (1 << 4) | (1 << 8); }   /* menu: 1x 2x 4x 8x (shifts: powers of two only) */
 
 static void scale_window(int n)
 {
@@ -188,7 +195,16 @@ static void build_rtab(void)
 static int wl_n, wl_i;
 static struct { int n; s16 x[WL_V], y[WL_V]; } wl_rec[WL_MAX];
 
+static void wall_native_(const s32 *X, const s32 *Y, int n, int plain);
 static void wall_native(const s32 *X, const s32 *Y, int n, int plain)
+{
+    if (!hr_prof_on) { wall_native_(X, Y, n, plain); return; }
+    u64 t0 = pf_now();
+    wall_native_(X, Y, n, plain);
+    hr_prof[PF_DRAW] += pf_now() - t0;
+}
+
+static void wall_native_(const s32 *X, const s32 *Y, int n, int plain)
 {
     /* plain (43c0bc): one texture (eax) and one holes flag (2nd argument);
        else (43c514): eax = a texture per tile, 2nd argument = holes flags */
@@ -337,7 +353,10 @@ void N_render3d(void)
     u32 ret = RD32(cpu.r[R_ESP]);
     memcpy(snap0, MEM + DATA_LO, DATA_HI - DATA_LO);
     fp_mode = 1; fp_n = 0; wl_n = 0;
+    u64 pf0 = pf_now();
     orig();                                         /* the game's own pass */
+    u64 pf1 = pf_now();
+    hr_prof[PF_PASS1] += pf1 - pf0;
     fp_mode = 0;
     u32 post[8];
     memcpy(post, cpu.r, sizeof post);
@@ -351,7 +370,7 @@ void N_render3d(void)
     memcpy(MEM + DATA_LO, snap0, DATA_HI - DATA_LO);  /* as before the game's pass */
     memcpy(cpu.r, pre, sizeof pre);
     WR32(cpu.r[R_ESP], ret);
-    rt_hr_n = (u32)n; rt_hr_k = n == 4 ? 2 : 1; rt_hr_rowtab = HR_ROWTAB; rt_hr_rtab = HR_RTAB;
+    rt_hr_n = (u32)n; rt_hr_k = n == 8 ? 3 : n == 4 ? 2 : 1; rt_hr_rowtab = HR_ROWTAB; rt_hr_rtab = HR_RTAB;
     build_rowtab(n);
     build_rtab();
     scale_window(n);
@@ -360,6 +379,23 @@ void N_render3d(void)
     fp_mode = 2; fp_i = 0; wl_i = 0;
     orig();                                         /* the N x pass */
     fp_mode = 0;
+    {
+        u64 pf2 = pf_now();
+        static u64 last, frames, freq;
+        static int on = -1;
+        if (on < 0) { on = hr_prof_on = getenv(ENV("PROF")) != NULL; LARGE_INTEGER f; QueryPerformanceFrequency(&f); freq = (u64)f.QuadPart; }
+        hr_prof[PF_PASSN] += pf2 - pf1;
+        frames++;
+        if (!last) { last = pf2; memset(hr_prof, 0, sizeof hr_prof); frames = 0; }
+        else if (on && pf2 - last >= 2 * freq) {
+            double k = 1000.0 / (double)freq / (double)frames, tot = (double)(pf2 - last) * k;
+            double p1 = hr_prof[PF_PASS1] * k, pn = hr_prof[PF_PASSN] * k, dr = hr_prof[PF_DRAW] * k,
+                   co = hr_prof[PF_COMPOSE] * k, pr = hr_prof[PF_PRESENT] * k, wa = hr_prof[PF_WAIT] * k;
+            rt_log("prof %dx: %.1f fps, frame %.2f ms = 1x pass %.2f + %dx pass %.2f (pixel drawing %.2f, game code %.2f) + compose %.2f + present %.2f + cap wait %.2f + other %.2f\n",
+                   n, 1000.0 / tot, tot, p1, n, pn, dr, pn - dr, co, pr - co, wa, tot - p1 - pn - pr - wa);
+            memset(hr_prof, 0, sizeof hr_prof); frames = 0; last = pf2;
+        }
+    }
     rt_irq_hold--;
     rt_hr_n = 1; rt_hr_k = 0; rt_hr_rowtab = QA(0x4a87e8u); rt_hr_rtab = QA(0x49d500u);
     memcpy(MEM + DATA_LO, snap1, DATA_HI - DATA_LO);  /* back to after the game's pass */
@@ -429,6 +465,7 @@ void N_sky(void)
                    (s16)RD16(QA(0x488cbeu)), (s16)RD16(QA(0x488cc0u)), RD32(QA(0x493488u)), (s16)RD16(QA(0x49391au)), RD8(QA(0x4897aau) + (s16)RD16(QA(0x49391au))), RD32(QA(0x49387au)));
     }
     if (rt_hr_n <= 1) { rt_wrap_orig("N_sky", NULL)(); return; }
+    u64 pf0 = pf_now();
     int n = (int)rt_hr_n;
     int ymin = (s16)RD16(QA(0x488cbeu)), ymax = (s16)RD16(QA(0x488cc0u));   /* already N x */
     u8 color = RD8(QA(0x493953u));
@@ -437,6 +474,7 @@ void N_sky(void)
     if (ymax > hr_h) ymax = hr_h;
     if (!RD8(QA(0x4897aau) + level)) {
         for (int y = ymin; y < ymax; y++) memset(hr_pix + y * hr_w, color, hr_w);
+        hr_prof[PF_DRAW] += pf_now() - pf0;
         RET(0);
         return;
     }
@@ -459,6 +497,7 @@ void N_sky(void)
             }
         } else memset(d, color, hr_w);
     }
+    hr_prof[PF_DRAW] += pf_now() - pf0;
     RET(0);
 }
 
@@ -484,7 +523,16 @@ void N_vcopy_full(void) { vcopy("N_vcopy_full"); }
 void N_vcopy_half(void) { vcopy("N_vcopy_half"); }
 
 /* presenter: the N x layer and where it shows (video.c) */
+static int hires3d_frame_(const u8 **pix, const u8 **mask, int *w, int *h);
 int hires3d_frame(const u8 **pix, const u8 **mask, int *w, int *h)
+{
+    u64 t0 = pf_now();
+    int r = hires3d_frame_(pix, mask, w, h);
+    hr_prof[PF_COMPOSE] += pf_now() - t0;
+    return r;
+}
+
+static int hires3d_frame_(const u8 **pix, const u8 **mask, int *w, int *h)
 {
     extern int modex_display(u32 *start, int *split);
     u32 start;

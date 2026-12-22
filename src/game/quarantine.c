@@ -69,7 +69,13 @@ static inline u32 tex_idx(u32 c) { return (((c >> 10) & 0x3f) << 6) | (c >> 26);
 extern u8 *hr_pix;
 extern int hr_w, hr_h;
 
-static void hr_span(int half)
+static void hr_span_(int half);
+extern u64 hr_prof[];
+#include <SDL2/SDL_timer.h>
+static u64 pfq(void) { return SDL_GetPerformanceCounter(); }
+extern int hr_prof_on;
+static void hr_span(int half) { if (!hr_prof_on) { hr_span_(half); return; } u64 a = pfq(); hr_span_(half); hr_prof[2] += pfq() - a; }   /* PF_DRAW */
+static void hr_span_(int half)
 {
     int x0 = (s16)RD16(QA(0x488d74u)), x1 = (s16)RD16(QA(0x488d78u));
     u32 c = (W16(QA(0x488d7cu)) << 16) | W16(QA(0x488d80u));
@@ -91,7 +97,9 @@ static void hr_span(int half)
     }
 }
 
-static void hr_col(int holes)
+static void hr_col_(int holes);
+static void hr_col(int holes) { if (!hr_prof_on) { hr_col_(holes); return; } u64 a = pfq(); hr_col_(holes); hr_prof[2] += pfq() - a; }
+static void hr_col_(int holes)
 {
     int y0 = (s32)RD32(QA(0x4897b0u)), y1 = (s32)RD32(QA(0x4897b4u));
     u32 v = RD32(QA(0x4897b8u)), dv = RD32(QA(0x4897bcu));

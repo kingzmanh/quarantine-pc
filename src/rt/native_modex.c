@@ -171,7 +171,16 @@ extern int opt_fps_cap;
 static int cap_pending;     /* a flip happened, its wait not done yet */
 static u64 cap_next;
 
+static void cap_wait_(void);
+extern u64 hr_prof[];
 static void cap_wait(void)
+{
+    u64 a = SDL_GetPerformanceCounter();
+    cap_wait_();
+    hr_prof[5] += SDL_GetPerformanceCounter() - a;   /* PF_WAIT (hires.c) */
+}
+
+static void cap_wait_(void)
 {
     int cap = opt_fps_cap;
     { const char *e = getenv(ENV("FPSCAP")); if (e) cap = atoi(e); }

@@ -50,6 +50,13 @@ static u8 *cap;                 /* written plane bytes while the game copies its
 static u32 cap_page = 0xffffffffu;
 static u32 frame_no, cap_frame, hr_frame;
 static u8 *hr_mask;
+/* the N x picture of the page the game last copied its 3D view into: kept
+   apart from hr_pix, which the next frame's pass overwrites. On a slower
+   PC the screen is often shown while that pass already ran, and comparing
+   against hr_pix then never matched (8x looked like 320x200). */
+static u8 *hr_show;
+static int show_n;
+static u32 show_page = 0xffffffffu;
 
 static int want_scale(void)
 {
@@ -379,6 +386,11 @@ void N_render3d(void)
     fp_mode = 2; fp_i = 0; wl_i = 0;
     orig();                                         /* the N x pass */
     fp_mode = 0;
+    {   /* QU_HRSLOW=<ms>: make the N x pass that much slower (testing: a slow CPU) */
+        static int slow = -1;
+        if (slow < 0) { const char *e = getenv(ENV("HRSLOW")); slow = e ? atoi(e) : 0; }
+        if (slow > 0) { u64 t = pf_now() + ({ LARGE_INTEGER q; QueryPerformanceFrequency(&q); (u64)q.QuadPart; }) * slow / 1000; while (pf_now() < t) {} }
+    }
     {
         u64 pf2 = pf_now();
         static u64 last, frames, freq;
@@ -512,6 +524,11 @@ static void vcopy(const char *name)
     vga_capture = NULL;
     cap_page = RD32(QA(0x48a040u)) - 0xa0000u;
     cap_frame = frame_no;
+    if (hr_pix && hr_n > 1 && hr_n == want_scale() && cap_frame == hr_frame) {
+        if (show_n != hr_n || !hr_show) { free(hr_show); hr_show = malloc((size_t)hr_w * hr_h); show_n = hr_n; }
+        memcpy(hr_show, hr_pix, (size_t)hr_w * hr_h);
+        show_page = cap_page;
+    } else show_page = 0xffffffffu;
     if (getenv(ENV("CAPLOG"))) {
         static int nl;
         int c = 0;
@@ -537,11 +554,20 @@ static int hires3d_frame_(const u8 **pix, const u8 **mask, int *w, int *h)
     extern int modex_display(u32 *start, int *split);
     u32 start;
     int split;
+    static u32 st[4], st_t;
+    static int stat_on = -1;
+    if (stat_on < 0) stat_on = getenv(ENV("HRSTAT")) != NULL;
+    if (stat_on && GetTickCount() - st_t >= 2000) {
+        rt_log("hrstat: shown %u, no capture %u, other frame %u, other page %u\n", st[0], st[1], st[2], st[3]);
+        memset(st, 0, sizeof st); st_t = GetTickCount();
+    }
     if (want_scale() <= 1 || !hr_pix || hr_n != want_scale()) return 0;
-    if (!modex_display(&start, &split)) return 0;
-    if (cap_frame != hr_frame || start != (cap_page & 0xffff)) {
+    if (!modex_display(&start, &split)) { st[1]++; return 0; }
+    if (!hr_show || show_n != hr_n || show_page == 0xffffffffu || start != (show_page & 0xffff)) {
+        st[show_page == 0xffffffffu ? 2 : 3]++;
         return 0;
     }
+    st[0]++;
     int rows = split >= 0 ? split : 200;
     int n = hr_n;
     memset(hr_mask, 0, (size_t)hr_w * hr_h);
@@ -559,7 +585,7 @@ static int hires3d_frame_(const u8 **pix, const u8 **mask, int *w, int *h)
             for (int x = 0; x < 320; x++) if (m[x]) memset(d + x * n, 1, n);
         }
     }
-    *pix = hr_pix; *mask = hr_mask; *w = hr_w; *h = hr_h;
+    *pix = hr_show; *mask = hr_mask; *w = hr_w; *h = hr_h;
     {   /* QU_HRCOMP=<ms>: save the composite (N x 3D in the window, the rest
            the 320x200 picture) to shots/comp_NNNN.bmp (testing) */
         static int ms = -1; static u32 next, k;
@@ -584,7 +610,7 @@ static int hires3d_frame_(const u8 **pix, const u8 **mask, int *w, int *h)
                 u8 *row = malloc(rs);
                 for (int y = hr_h - 1; y >= 0; y--) {
                     for (int x = 0; x < hr_w; x++) {
-                        u8 i = hr_mask[y * hr_w + x] ? hr_pix[y * hr_w + x] : lo[(y / n) * 320 + x / n];
+                        u8 i = hr_mask[y * hr_w + x] ? hr_show[y * hr_w + x] : lo[(y / n) * 320 + x / n];
                         const u8 *c = vga_pal + i * 3;
                         row[x * 3] = (u8)(c[2] << 2); row[x * 3 + 1] = (u8)(c[1] << 2); row[x * 3 + 2] = (u8)(c[0] << 2);
                     }

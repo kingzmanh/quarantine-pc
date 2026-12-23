@@ -54,10 +54,11 @@ static u8 *hr_mask;
    apart from hr_pix, which the next frame's pass overwrites. On a slower
    PC the screen is often shown while that pass already ran, and comparing
    against hr_pix then never matched (8x looked like 320x200). */
-static u8 *capv;                /* plane bytes right after that copy */
-static u8 *hr_show;
-static int show_n;
-static u32 show_page = 0xffffffffu;
+/* One kept 3D picture per page: while the game copies the next frame into
+   the hidden page, the page on screen keeps its own picture and marks, so a
+   present in between never falls back to the 320x200 picture (flicker). */
+static struct { u32 page; int n, valid; u32 age; u8 *cap, *capv, *pix; } sl[2];
+static u32 sl_age;
 
 static int want_scale(void)
 {
@@ -525,16 +526,19 @@ static void vcopy(const char *name)
     vga_capture = NULL;
     /* what the copy wrote: the N x picture is shown only where the page
        still holds it (a menu or message drawn over the page later hides it) */
-    if (!capv) capv = malloc(4 * 65536);
-    for (int p = 0; p < 4; p++)
-        for (int o = 0; o < 65536; o++) capv[p * 65536 + o] = vga_planes[p][o];
     cap_page = RD32(QA(0x48a040u)) - 0xa0000u;
     cap_frame = frame_no;
+    int k = sl[0].valid && sl[0].page == cap_page ? 0 : sl[1].valid && sl[1].page == cap_page ? 1
+          : !sl[0].valid ? 0 : !sl[1].valid ? 1 : sl[0].age < sl[1].age ? 0 : 1;
+    sl[k].valid = 0;
     if (hr_pix && hr_n > 1 && hr_n == want_scale() && cap_frame == hr_frame) {
-        if (show_n != hr_n || !hr_show) { free(hr_show); hr_show = malloc((size_t)hr_w * hr_h); show_n = hr_n; }
-        memcpy(hr_show, hr_pix, (size_t)hr_w * hr_h);
-        show_page = cap_page;
-    } else show_page = 0xffffffffu;
+        if (!sl[k].cap) { sl[k].cap = malloc(4 * 65536); sl[k].capv = malloc(4 * 65536); }
+        if (sl[k].n != hr_n || !sl[k].pix) { free(sl[k].pix); sl[k].pix = malloc((size_t)hr_w * hr_h); sl[k].n = hr_n; }
+        memcpy(sl[k].cap, cap, 4 * 65536);
+        for (int p = 0; p < 4; p++) memcpy(sl[k].capv + p * 65536, vga_planes[p], 65536);
+        memcpy(sl[k].pix, hr_pix, (size_t)hr_w * hr_h);
+        sl[k].page = cap_page; sl[k].age = ++sl_age; sl[k].valid = 1;
+    }
     if (getenv(ENV("CAPLOG"))) {
         static int nl;
         int c = 0;
@@ -568,11 +572,13 @@ static int hires3d_frame_(const u8 **pix, const u8 **mask, int *w, int *h)
         memset(st, 0, sizeof st); st_t = GetTickCount();
     }
     if (want_scale() <= 1 || !hr_pix || hr_n != want_scale()) return 0;
-    if (!modex_display(&start, &split)) { st[1]++; return 0; }
-    if (!hr_show || show_n != hr_n || show_page == 0xffffffffu || start != (show_page & 0xffff)) {
-        st[show_page == 0xffffffffu ? 2 : 3]++;
+    if (!modex_display(&start, &split)) { if (stat_on) rt_log("hrstat: no display\n"); st[1]++; return 0; }
+    int k = sl[0].valid && (sl[0].page & 0xffff) == start ? 0 : sl[1].valid && (sl[1].page & 0xffff) == start ? 1 : -1;
+    if (k < 0 || sl[k].n != hr_n) {
+        st[!sl[0].valid && !sl[1].valid ? 2 : 3]++;
         return 0;
     }
+    const u8 *cap = sl[k].cap, *capv = sl[k].capv, *hr_show = sl[k].pix;
     int rows = split >= 0 ? split : 200;
     int n = hr_n;
     {   /* the page must still show the copied 3D view: a menu or another
@@ -583,7 +589,9 @@ static int hires3d_frame_(const u8 **pix, const u8 **mask, int *w, int *h)
                 u32 i = (u32)(x & 3) * 65536 + ((start + (u32)y * 80 + (x >> 2)) & 0xffff);
                 if (cap[i]) { marked++; kept += vga_planes[x & 3][i & 0xffff] == capv[i]; }
             }
-        if (!marked || kept * 2 < marked) { st[1]++; return 0; }
+        if (!marked || kept * 2 < marked) {
+            if (stat_on) rt_log("hrstat: covered: marked %u kept %u start %05x\n", marked, kept, start);
+            st[1]++; return 0; }
     }
     st[0]++;
     memset(hr_mask, 0, (size_t)hr_w * hr_h);

@@ -54,6 +54,7 @@ static u8 *hr_mask;
    apart from hr_pix, which the next frame's pass overwrites. On a slower
    PC the screen is often shown while that pass already ran, and comparing
    against hr_pix then never matched (8x looked like 320x200). */
+static u8 *capv;                /* plane bytes right after that copy */
 static u8 *hr_show;
 static int show_n;
 static u32 show_page = 0xffffffffu;
@@ -522,6 +523,11 @@ static void vcopy(const char *name)
     vga_capture = cap;
     rt_wrap_orig(name, NULL)();
     vga_capture = NULL;
+    /* what the copy wrote: the N x picture is shown only where the page
+       still holds it (a menu or message drawn over the page later hides it) */
+    if (!capv) capv = malloc(4 * 65536);
+    for (int p = 0; p < 4; p++)
+        for (int o = 0; o < 65536; o++) capv[p * 65536 + o] = vga_planes[p][o];
     cap_page = RD32(QA(0x48a040u)) - 0xa0000u;
     cap_frame = frame_no;
     if (hr_pix && hr_n > 1 && hr_n == want_scale() && cap_frame == hr_frame) {
@@ -558,7 +564,7 @@ static int hires3d_frame_(const u8 **pix, const u8 **mask, int *w, int *h)
     static int stat_on = -1;
     if (stat_on < 0) stat_on = getenv(ENV("HRSTAT")) != NULL;
     if (stat_on && GetTickCount() - st_t >= 2000) {
-        rt_log("hrstat: shown %u, no capture %u, other frame %u, other page %u\n", st[0], st[1], st[2], st[3]);
+        rt_log("hrstat: shown %u, no capture or covered %u, other frame %u, other page %u\n", st[0], st[1], st[2], st[3]);
         memset(st, 0, sizeof st); st_t = GetTickCount();
     }
     if (want_scale() <= 1 || !hr_pix || hr_n != want_scale()) return 0;
@@ -567,16 +573,27 @@ static int hires3d_frame_(const u8 **pix, const u8 **mask, int *w, int *h)
         st[show_page == 0xffffffffu ? 2 : 3]++;
         return 0;
     }
-    st[0]++;
     int rows = split >= 0 ? split : 200;
     int n = hr_n;
+    {   /* the page must still show the copied 3D view: a menu or another
+           screen drawn on it since then means the N x picture is stale */
+        u32 marked = 0, kept = 0;
+        for (int y = 0; y < rows; y++)
+            for (int x = 0; x < 320; x++) {
+                u32 i = (u32)(x & 3) * 65536 + ((start + (u32)y * 80 + (x >> 2)) & 0xffff);
+                if (cap[i]) { marked++; kept += vga_planes[x & 3][i & 0xffff] == capv[i]; }
+            }
+        if (!marked || kept * 2 < marked) { st[1]++; return 0; }
+    }
+    st[0]++;
     memset(hr_mask, 0, (size_t)hr_w * hr_h);
     for (int y = 0; y < rows; y++) {
         u8 m[320];
         int any = 0;
         for (int x = 0; x < 320; x++) {
             u32 o = (start + (u32)y * 80 + (x >> 2)) & 0xffff;
-            m[x] = cap[(x & 3) * 65536 + o];
+            u32 i = (u32)(x & 3) * 65536 + o;
+            m[x] = cap[i] && vga_planes[x & 3][o] == capv[i];
             any |= m[x];
         }
         if (!any) continue;
